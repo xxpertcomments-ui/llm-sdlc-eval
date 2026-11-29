@@ -184,6 +184,15 @@ jobs:
           from pathlib import Path
           ledger = Path(os.environ['BOUNTY_STATE_DIR']) / 'deliveries.jsonl'
           rows = [json.loads(l) for l in ledger.read_text(encoding='utf-8').splitlines() if l.strip().startswith('{')] if ledger.exists() else []
-          summary = [{'action': r.get('action'), 'verified': r.get('verified'), 'publication': r.get('publication'), 'route_back_status': r.get('route_back_status'), 'exit_code': r.get('exit_code')} for r in rows]
+          summary = [{'action': r.get('action'), 'verified': r.get('verified'), 'publication': r.get('publication'), 'route_back_status': r.get('route_back_status'), 'exit_code': r.get('exit_code'), 'verification': r.get('verification'), 'publication_diagnostic': r.get('publication_diagnostic')} for r in rows]
           print('EVAL_SUMMARY:', json.dumps(summary, ensure_ascii=False))
+          if any(r.get('action') != 'delivered' for r in rows) or not rows:
+              import re
+              logp = pathlib.Path('/tmp/eval-shard.log')
+              if logp.exists():
+                  lines = logp.read_text(encoding='utf-8', errors='replace').splitlines()[-35:]
+                  for ln in lines:
+                      ln = re.sub(r'https?://\S+', '<url>', ln)
+                      ln = re.sub(r'(ghp_|nvapi-|tvly-|tr_)\S+', '<key>', ln)
+                      print('TAIL:', ln[:180])
           PY
