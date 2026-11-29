@@ -188,7 +188,7 @@ jobs:
           print('EVAL_SUMMARY:', json.dumps(summary, ensure_ascii=False))
           if any(r.get('action') != 'delivered' for r in rows) or not rows:
               import re
-              logp = pathlib.Path('/tmp/eval-shard.log')
+              logp = Path('/tmp/eval-shard.log')
               if logp.exists():
                   lines = logp.read_text(encoding='utf-8', errors='replace').splitlines()[-35:]
                   for ln in lines:
