@@ -153,12 +153,12 @@ inside proof commands and never put an outbound send into proof commands.
 
 ## The report
 
-Keep one report per source at reports/<task-id>/delivery-report.json and put its
-workspace-relative path in that row's progress record. A batch log is not a task
+Write the standalone `delivery-report.json` directly at workspace root (and optionally
+a copy at reports/<task-id>/delivery-report.json). A batch log is not a task
 artifact. The standalone report file is delivery-report.json. Set `work.directory`
 to the relative upstream checkout (e.g. `upstream`) and `work.artifact` to the
 primary changed file inside that checkout or `delivery.patch` at workspace root;
-write `delivery-report.json` once verified instead of spending final turns
+write `delivery-report.json` at workspace root once verified instead of spending final turns
 inspecting host scripts. Shape:
 
 {{"source_url":"original row URL",

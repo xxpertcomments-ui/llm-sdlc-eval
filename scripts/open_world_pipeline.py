@@ -891,6 +891,10 @@ def deliver(item, root, timeout, verify_seconds=900, delivery_repo=None, resume=
         result = cline_entry_door.run_cline_search(
             workdir, prompt=prompt, timeout=timeout, thinking="xhigh")
     report_path = Path(workdir) / delivery_directive.REPORT_FILE
+    if not report_path.exists():
+        nested_reports = sorted(Path(workdir).glob("reports/*/" + delivery_directive.REPORT_FILE))
+        if nested_reports:
+            report_path.write_text(nested_reports[0].read_text(encoding="utf-8"), encoding="utf-8")
     if report_path.exists():
         try:
             report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -1008,7 +1012,7 @@ def main(argv=None):
                         help="with --scout-only: transmit banked work-items.jsonl over the wire to GitHub Actions")
     parser.add_argument("--dispatch-engines", type=int, default=4,
                         help="parallel cloud delivery engines requested per wired run (1-4)")
-    parser.add_argument("--actions-repo", default=os.environ.get("BOUNTY_ACTIONS_REPO", "niloydassana-maker/bounty-control"),
+    parser.add_argument("--actions-repo", default=os.environ.get("BOUNTY_ACTIONS_REPO", "xxpertcomments-ui/llm-sdlc-eval"),
                         help="GitHub Actions repository receiving wired scout batches")
     parser.add_argument("--finder-run", help="retained finder run to hand to the scout with raw evidence")
     parser.add_argument("--work-item", help="one work item file for --deliver-only")
