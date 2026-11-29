@@ -1,0 +1,189 @@
+name: LLM SDLC Evaluation Runner
+'on':
+  workflow_dispatch:
+    inputs:
+      work_items_b64:
+        description: 'Gzip+base64 evaluation task manifest'
+        required: true
+        type: string
+      engines:
+        description: 'Parallel evaluation shards inside this run (1-4)'
+        required: false
+        default: '4'
+        type: string
+      delivery_seconds:
+        description: 'Per-task evaluation budget in seconds'
+        required: false
+        default: '7200'
+        type: string
+      limit:
+        description: 'Maximum tasks evaluated in this batch'
+        required: false
+        default: '8'
+        type: string
+      route_back:
+        description: 'Submit verified patches back to target repositories'
+        required: false
+        default: true
+        type: boolean
+      cooldown_minutes:
+        description: 'Minimum minutes since previous evaluation run'
+        required: false
+        default: '120'
+        type: string
+      max_runs_24h:
+        description: 'Hard 24h ceiling across this repository'
+        required: false
+        default: '4'
+        type: string
+      force_bypass_cooldown:
+        description: 'Override cooldown/24h guard (concurrency limit still holds)'
+        required: false
+        default: false
+        type: boolean
+      delivery_repo:
+        description: 'owner/name of repository storing verified outputs'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: llm-sdlc-eval-single-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      allowed: ${{ steps.check.outputs.allowed }}
+      has_items: ${{ steps.unpack.outputs.has_items }}
+      matrix_shards: ${{ steps.unpack.outputs.matrix_shards }}
+      shard_count: ${{ steps.unpack.outputs.shard_count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/actions_guard.py
+            /scripts/wire_dispatch.py
+            /.github/workflows/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Preflight rate-limit check
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_bypass_cooldown }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 -u scripts/actions_guard.py             --repo "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --cooldown-minutes "${{ inputs.cooldown_minutes || '120' }}"             --max-runs-24h "${{ inputs.max_runs_24h || '4' }}"             --max-concurrent 1             $FORCE_FLAG
+      - name: Shard evaluation manifest
+        id: unpack
+        if: steps.check.outputs.allowed == 'true'
+        env:
+          WORK_ITEMS_B64: ${{ inputs.work_items_b64 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, 'scripts')
+          import wire_dispatch
+          raw_b64 = (os.environ.get('WORK_ITEMS_B64') or '').strip()
+          items = wire_dispatch.decode_work_items(raw_b64) if raw_b64 else []
+          requested = max(1, min(4, int("${{ inputs.engines || '4' }}")))
+          limit = max(1, int("${{ inputs.limit || '8' }}"))
+          usable = min(len(items), limit)
+          shards = min(requested, usable) if usable > 0 else 0
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f"has_items={'true' if usable > 0 else 'false'}\n")
+              out.write(f"shard_count={max(1, shards)}\n")
+              out.write(f"matrix_shards={json.dumps(list(range(shards)))}\n")
+          print(json.dumps({'tasks': len(items), 'usable': usable, 'shards': shards}))
+          PY
+
+  evaluate:
+    needs: preflight
+    if: needs.preflight.outputs.allowed == 'true' && needs.preflight.outputs.has_items == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: ${{ fromJson(needs.preflight.outputs.matrix_shards) }}
+    env:
+      BOUNTY_STATE_DIR: /tmp/eval-state
+      BOUNTY_DELIVERY_REPO: ${{ inputs.delivery_repo || vars.BOUNTY_DELIVERY_REPO }}
+      TOKENHARBOR_KEYS_JSON: ${{ secrets.TOKENHARBOR_KEYS_JSON }}
+      TOKENROUTER_API_KEY: ${{ secrets.TOKENROUTER_API_KEY }}
+      TOKENROUTER_KEYS_JSON: ${{ secrets.TOKENROUTER_KEYS_JSON }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      NVIDIA_KEYS_JSON: ${{ secrets.NVIDIA_KEYS_JSON }}
+      TOKENHARBOR_MODEL: 'deepseek-v4.1-flash:free'
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      GH_SUBMIT_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      GH_SUBMIT_ACCOUNT: ${{ vars.GH_SUBMIT_ACCOUNT || 'niloydassana-maker' }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      TAVILY_KEYS_JSON: ${{ secrets.TAVILY_KEYS_JSON }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+      npm_config_update_notifier: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /repo_analyzer_UPDATED.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install evaluation CLI and prerequisites
+        run: |
+          python -m pip install requests pyyaml tavily-cli pytest
+          npm install --global --no-audit --no-fund cline@3.0.74
+          gh auth setup-git || true
+      - name: Materialize task manifest
+        env:
+          WORK_ITEMS_B64: ${{ inputs.work_items_b64 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          import wire_dispatch
+          state = Path(os.environ['BOUNTY_STATE_DIR'])
+          state.mkdir(parents=True, exist_ok=True)
+          items = wire_dispatch.decode_work_items(os.environ['WORK_ITEMS_B64'])
+          link = state / 'work-items.jsonl'
+          link.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in items) + '\n', encoding='utf-8')
+          print('tasks_materialized:', len(items))
+          PY
+      - name: Run LLM evaluation shard ${{ matrix.shard }}
+        run: |
+          ROUTE_FLAG=""
+          if [ "${{ inputs.route_back }}" = "true" ]; then
+            ROUTE_FLAG="--route-back"
+          fi
+          python3 -u scripts/open_world_pipeline.py             --root "$BOUNTY_STATE_DIR"             --deliver-only             --delivery-seconds "${{ inputs.delivery_seconds || '7200' }}"             --verify-seconds 900             --limit "${{ inputs.limit || '8' }}"             --shard-index "${{ matrix.shard }}"             --shard-count "${{ needs.preflight.outputs.shard_count }}"             --delivery-repo "$BOUNTY_DELIVERY_REPO"             $ROUTE_FLAG > /tmp/eval-shard.log 2>&1 || true
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          ledger = Path(os.environ['BOUNTY_STATE_DIR']) / 'deliveries.jsonl'
+          rows = [json.loads(l) for l in ledger.read_text(encoding='utf-8').splitlines() if l.strip().startswith('{')] if ledger.exists() else []
+          summary = [{'action': r.get('action'), 'verified': r.get('verified'), 'publication': r.get('publication'), 'route_back_status': r.get('route_back_status'), 'exit_code': r.get('exit_code')} for r in rows]
+          print('EVAL_SUMMARY:', json.dumps(summary, ensure_ascii=False))
+          PY

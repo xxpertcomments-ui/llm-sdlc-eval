@@ -1,0 +1,110 @@
+# The proof surface for delivered work.
+#
+# The delivery engine cannot judge a C or C++ project on the laptop it drafts on, and it must not
+# pretend to. It writes the work plus a `ci.sh` (or a Makefile/CMakeLists) into the delivery
+# branch and pushes; this runner has the toolchain, so the build and the tests happen here and the
+# run URL becomes the receipt. A green run is the host's evidence that the claim is real.
+name: delivery-build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake ninja-build pkg-config jq zip unzip
+          echo "gcc: $(gcc --version | head -1)"
+          echo "cmake: $(cmake --version | head -1)"
+
+      - name: Report what the branch carries
+        run: |
+          echo "branch: ${GITHUB_REF_NAME}"
+          echo "head:   $(git rev-parse --short HEAD)"
+          echo "--- files (top 60)"
+          git ls-files | head -60
+
+      - name: Extra packages for this delivery, if it asks
+        run: |
+          if [ -f .delivery/apt.txt ]; then
+            echo "installing from .delivery/apt.txt"
+            sudo apt-get install -y -qq $(grep -v '^#' .delivery/apt.txt | grep -v '^$' | tr '\n' ' ')
+          else
+            echo "no .delivery/apt.txt"
+          fi
+
+      # What this delivery is built out of. A patch branch carries no gradlew of its own, so the
+      # decision has to be made from the patch and the delivery's build script - measured
+      # 2026-11-13: gating on hashFiles('gradlew') skipped the JDK step on a patch branch, gradle then
+      # ran on the runner's default JDK 25 and died with "Unsupported class file major version 69".
+      - name: Decide what this delivery needs
+        id: needs
+        run: |
+          corpus="$(cat delivery.patch ci.delivery.sh 2>/dev/null || true)"
+          if printf '%s' "$corpus" | grep -qiE 'gradle|android|com\.android'; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "android: $(grep android "$GITHUB_OUTPUT" || echo false)"
+
+      # Java is unconditional and first: whatever the delivery is, no build may inherit an
+      # unknown default JDK. A gradle project pins its own toolchain, but the Gradle launcher itself
+      # must run on a JVM it understands.
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK, when the delivery needs it
+        if: steps.needs.outputs.android == 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      - name: Run the delivery's own proof script
+        run: |
+          if [ -x ./ci.sh ]; then
+            echo "running ./ci.sh"
+            ./ci.sh
+          elif [ -f ./ci.sh ]; then
+            echo "running ci.sh via bash (not marked executable)"
+            bash ./ci.sh
+          elif [ -f Makefile ] || [ -f makefile ]; then
+            echo "no ci.sh; running make"
+            make
+          elif [ -x ./gradlew ]; then
+            echo "no ci.sh; running ./gradlew build"
+            ./gradlew --no-daemon build
+          elif [ -f CMakeLists.txt ]; then
+            echo "no ci.sh; configuring with cmake"
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)"
+          else
+            echo "nothing to build on this branch; the push itself is the artifact"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### delivery-build"
+            echo "- branch: \`${GITHUB_REF_NAME}\`"
+            echo "- head: \`$(git rev-parse HEAD)\`"
+            echo "- runner: $(uname -srm)"
+            echo "- gcc: $(gcc --version | head -1)"
+          } >> "$GITHUB_STEP_SUMMARY"
