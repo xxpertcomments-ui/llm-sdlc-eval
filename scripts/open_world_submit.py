@@ -62,11 +62,12 @@ def submit_token():
     if token:
         return token.strip()
     try:
+        # Same UTF-8 pin as _run: the host locale must never decide whether a token can be read.
         done = subprocess.run(["gh", "auth", "token", "--user", SUBMIT_ACCOUNT],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
+    return (done.stdout or "").strip() if done.returncode == 0 else ""
 
 
 _TOKEN = None
@@ -86,9 +87,11 @@ def _identity_env():
 
 def _run(command, cwd=None, timeout=120):
     try:
-        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                              env=_identity_env())
-        return done.returncode, done.stdout.strip(), done.stderr.strip()
+        # Decode as UTF-8 explicitly: text=True uses the host locale, and on a cp1252 Windows box a
+        # single UTF-8 byte in `gh` output killed the reader thread and handed back stdout=None.
+        done = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, env=_identity_env())
+        return done.returncode, (done.stdout or "").strip(), (done.stderr or "").strip()
     except (OSError, subprocess.SubprocessError) as problem:
         return 1, "", str(problem)
 
