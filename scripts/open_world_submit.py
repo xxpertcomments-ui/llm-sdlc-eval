@@ -361,11 +361,18 @@ def execute(workspace, approved_hash, by, dry_run=False):
     fork = fork_for(repository)
     if not fork.get("ok"):
         return {"status": "FAILED", "receipt": start_receipt, "why": fork.get("why")}
-    pushed = push_branch(workspace, fork["clone_url"], plan["branch"])
+    # Reuse the pull request that already carries this issue: a retry must update it, never twin it.
+    existing = find_open_pull_request(repository, fork.get("owner"), plan.get("issue"), plan["branch"])
+    target_branch = (existing or {}).get("headRefName") or plan["branch"]
+    pushed = push_branch(workspace, fork["clone_url"], target_branch)
     if not pushed.get("ok"):
         return {"status": "FAILED", "receipt": start_receipt, "why": pushed.get("why")}
-    opened = open_pull_request(repository, fork["owner"], plan,
-                               same_repository=bool(fork.get("same_repository")))
+    if existing:
+        opened = {"status": "EXISTS", "url": existing.get("url"), "number": existing.get("number"),
+                  "why": "one open pull request already covers this issue; it was updated"}
+    else:
+        opened = open_pull_request(repository, fork["owner"], plan,
+                                   same_repository=bool(fork.get("same_repository")))
     # A pull request that exists is a claim that exists. Record it on the money side, at the state
     # the evidence supports - submitted, never accepted or settled, because nobody has agreed yet.
     claim = {}
@@ -460,6 +467,39 @@ def pull_request_body(plan):
     return text
 
 
+def existing_pull_request(pull_requests, fork_owner, issue, branch):
+    """Pick the open PR that already carries this work, so a retry updates it instead of twinning it.
+
+    The head branch alone is not enough: one shard opened #374 from `add-recompose-examples` and the
+    next opened #375 from `bounty/46`, both for issue #46, because the lookup only knew its own
+    branch name. Matching on the issue reference as well, restricted to our own fork, closes that
+    hole without ever adopting another contributor's pull request.
+    """
+    owner = str(fork_owner or "").lower()
+    token = re.compile(r"(?<![\w#])#%d(?!\d)" % int(issue)) if issue else None
+    for pull in pull_requests or []:
+        if not isinstance(pull, dict):
+            continue
+        if str(pull.get("state") or "OPEN").upper() != "OPEN":
+            continue
+        head_owner = ((pull.get("headRepositoryOwner") or {}).get("login") or "").lower()
+        head_branch = pull.get("headRefName") or ""
+        if branch and head_branch == branch and head_owner in ("", owner):
+            return pull
+        if token and owner and head_owner == owner:
+            if token.search(str(pull.get("body") or "") + " " + str(pull.get("title") or "")):
+                return pull
+    return None
+
+
+def find_open_pull_request(repository, fork_owner, issue, branch):
+    """Ask GitHub which pull request already covers this issue, if any."""
+    pulls = _gh_json(["pr", "list", "--repo", repository, "--state", "open",
+                      "--json", "url,number,headRefName,headRepositoryOwner,body,title,state",
+                      "--limit", "50"])
+    return existing_pull_request(pulls if isinstance(pulls, list) else [], fork_owner, issue, branch)
+
+
 def open_pull_request(repository, fork_owner, plan, same_repository=False):
     """Open the PR itself, with the message as the body."""
     import tempfile
@@ -517,15 +557,19 @@ def main(argv=None):
     parser.add_argument("--by", help="the person granting approval")
     parser.add_argument("--dry-run", action="store_true",
                         help="with --approve: print what would happen and touch nothing")
+    parser.add_argument("--allow-local-verified", action="store_true",
+                        help="accept host verification receipts when no CI status was recorded")
     arguments = parser.parse_args(argv)
     if not arguments.approve:
-        plan = prepare(arguments.workspace, title=arguments.title)
+        plan = prepare(arguments.workspace, title=arguments.title,
+                       allow_local_verified=arguments.allow_local_verified)
         print(json.dumps(plan, indent=1, ensure_ascii=False))
         return 0 if plan.get("status") == "READY" else 1
     # Approving must not rebuild the plan: the hash was given for the plan as it stands.
     plan_path = os.path.join(os.path.abspath(arguments.workspace), PLAN_FILE)
     if not os.path.exists(plan_path):
-        plan = prepare(arguments.workspace, title=arguments.title)
+        plan = prepare(arguments.workspace, title=arguments.title,
+                       allow_local_verified=arguments.allow_local_verified)
         print(json.dumps(plan, indent=1, ensure_ascii=False))
         return 1
     result = execute(arguments.workspace, arguments.approve, arguments.by,
