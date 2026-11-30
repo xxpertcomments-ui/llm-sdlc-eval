@@ -33,6 +33,8 @@ import sys
 import time
 from pathlib import Path
 
+from email_text import strip_signature
+
 # The house already had this channel and this is its contract, not a new one: the same account
 # and the same vault file that scripts/send_remittance_email.py and
 # scripts/email_inbox_watcher.py read. Environment wins so a scheduled run uses a secret;
@@ -191,6 +193,10 @@ def email(to, body, subject=None):
     from email.message import EmailMessage
     from email.utils import make_msgid
     body, body_subject = _split_subject(body)
+    # The words are the agent's; the signature block is not. Removed here, at the one place
+    # every pipeline mail passes through, and attached below: the body was never attached,
+    # so mail sent through this path arrived with headers and no content.
+    body = strip_signature(body)
     message = EmailMessage()
     message["From"] = user
     message["To"] = to
@@ -200,6 +206,7 @@ def email(to, body, subject=None):
     # makes the message findable in the account and in any reply the recipient sends.
     if not message.get("Message-ID"):
         message["Message-ID"] = make_msgid(domain="eval-runner.local")
+    message.set_content(body)
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=45) as server:
             server.login(user, password)
