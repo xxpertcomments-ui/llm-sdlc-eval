@@ -39,7 +39,12 @@ import open_world_pipeline
 
 PLAN_FILE = "submission-plan.json"
 SUBMISSIONS = "submissions.jsonl"
-ISSUE_IN_URL = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/(\d+)")
+# IssueHunt mirrors the GitHub issue at oss.issuehunt.io/r/<owner>/<repo>/issues/<n>;
+# both forms must resolve to the GitHub upstream or route-back refuses every IssueHunt row.
+ISSUE_IN_URL = re.compile(
+    r"https?://(?:github\.com|(?:oss\.)?issuehunt\.io/r)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/(\d+)",
+    re.IGNORECASE,
+)
 
 
 SUBMIT_ACCOUNT = os.environ.get("GH_SUBMIT_ACCOUNT", "niloydassana-maker")
