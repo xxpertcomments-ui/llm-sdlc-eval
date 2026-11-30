@@ -49,6 +49,18 @@ ISSUE_IN_URL = re.compile(
 
 SUBMIT_ACCOUNT = os.environ.get("GH_SUBMIT_ACCOUNT", "niloydassana-maker")
 
+# Repositories whose upstream PRs are on hold by operator decision: the change may be real, the
+# timing is not. Refusing loudly is better than a silent allowance, and the override is explicit.
+HOLD_REPOSITORIES = {
+    "ayush441-python/auren": ("every external check fails (Vercel) and 40 competing PRs are open; "
+                              "hold until Vercel is authorized (2026-11-30)"),
+}
+
+
+def held_repository(repository):
+    """Return the hold reason for a repository, or an empty string when it may receive a PR."""
+    return HOLD_REPOSITORIES.get(str(repository or "").strip().lower(), "")
+
 
 def submit_token():
     """The account that opens pull requests, whatever the machine's active gh account is.
@@ -351,6 +363,9 @@ def execute(workspace, approved_hash, by, dry_run=False):
         return {"status": "REFUSED", "why": "an approval must name the person giving it"}
 
     repository = plan["repository"]
+    hold = held_repository(repository)
+    if hold and not os.environ.get("ALLOW_HELD_REPO"):
+        return {"status": "REFUSED", "why": "repository is on hold: " + hold}
     if dry_run:
         return {"status": "DRY_RUN", "would": {
             "fork": repository,
