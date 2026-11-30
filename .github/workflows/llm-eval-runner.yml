@@ -34,7 +34,7 @@ name: LLM SDLC Evaluation Runner
       max_runs_24h:
         description: 'Hard 24h ceiling across this repository'
         required: false
-        default: '4'
+        default: '8'
         type: string
       force_bypass_cooldown:
         description: 'Override cooldown/24h guard (concurrency limit still holds)'
@@ -85,7 +85,7 @@ jobs:
           if [ "${{ inputs.force_bypass_cooldown }}" = "true" ]; then
             FORCE_FLAG="--force"
           fi
-          python3 -u scripts/actions_guard.py             --repo "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --cooldown-minutes "${{ inputs.cooldown_minutes || '120' }}"             --max-runs-24h "${{ inputs.max_runs_24h || '4' }}"             --max-concurrent 1             $FORCE_FLAG
+          python3 -u scripts/actions_guard.py             --repo "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --cooldown-minutes "${{ inputs.cooldown_minutes || '120' }}"             --max-runs-24h "${{ inputs.max_runs_24h || '8' }}"             --max-concurrent 1             $FORCE_FLAG
       - name: Shard evaluation manifest
         id: unpack
         if: steps.check.outputs.allowed == 'true'
@@ -156,6 +156,7 @@ jobs:
           python -m pip install requests pyyaml tavily-cli pytest
           npm install --global --no-audit --no-fund cline@3.0.74
           gh auth setup-git || true
+          echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
       - name: Materialize task manifest
         env:
           WORK_ITEMS_B64: ${{ inputs.work_items_b64 }}
@@ -196,3 +197,12 @@ jobs:
                       ln = re.sub(r'(ghp_|nvapi-|tvly-|tr_)\S+', '<key>', ln)
                       print('TAIL:', ln[:180])
           PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: open-world-delivery-shard-${{ matrix.shard }}-${{ github.run_id }}
+          path: ${{ env.BOUNTY_STATE_DIR }}
+          if-no-files-found: warn
+          retention-days: 3

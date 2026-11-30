@@ -63,7 +63,7 @@ def evaluate_guard(
     workflows_dir: Path,
     current_run_id: str | int | None = None,
     cooldown_minutes: int = 120,
-    max_runs_24h: int = 4,
+    max_runs_24h: int = 8,
     max_concurrent: int = 1,
     force: bool = False,
     now: datetime | None = None,
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     parser.add_argument("--workflows-dir", type=Path, default=REPO_ROOT / ".github" / "workflows")
     parser.add_argument("--cooldown-minutes", type=int, default=120)
-    parser.add_argument("--max-runs-24h", type=int, default=4)
+    parser.add_argument("--max-runs-24h", type=int, default=8)
     parser.add_argument("--max-concurrent", type=int, default=1)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--strict", action="store_true", help="exit 1 when blocked")

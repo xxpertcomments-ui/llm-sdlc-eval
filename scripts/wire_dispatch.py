@@ -14,12 +14,38 @@ from typing import List, Optional
 
 import actions_guard
 
-DEFAULT_REPO = os.environ.get("BOUNTY_ACTIONS_REPO", "niloydassana-maker/bounty-control")
-DEFAULT_WORKFLOW = "open-world-engine.yml"
+DEFAULT_REPO = os.environ.get("BOUNTY_ACTIONS_REPO", "xxpertcomments-ui/llm-sdlc-eval")
+DEFAULT_WORKFLOW = os.environ.get("BOUNTY_ACTIONS_WORKFLOW", "llm-eval-runner.yml")
 MAX_INLINE_B64_CHARS = 60000
+DEFAULT_RUNNER_TOKEN_FILE = Path(os.environ.get(
+    "GH_RUNNER_TOKEN_FILE", r"D:\anonym\vault\gh_runner_token_xxpert.txt"
+))
 _GH_ISSUE_RE = re.compile(
     r"^(?:https?://github\.com/)?(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/issues/|#)(?P<number>\d+)/?$"
 )
+
+
+def _workflow_for_repo(repo: str, workflow: Optional[str]) -> str:
+    if workflow:
+        return workflow
+    if str(repo or "").startswith("xxpertcomments-ui/"):
+        return "llm-eval-runner.yml"
+    if "bounty-control" in str(repo or ""):
+        return "open-world-engine.yml"
+    return DEFAULT_WORKFLOW
+
+
+def _gh_env_for_repo(repo: str) -> Optional[dict]:
+    if not str(repo or "").startswith("xxpertcomments-ui/"):
+        return None
+    tok = os.environ.get("GH_RUNNER_TOKEN", "").strip()
+    if not tok and DEFAULT_RUNNER_TOKEN_FILE.is_file():
+        tok = DEFAULT_RUNNER_TOKEN_FILE.read_text(encoding="utf-8", errors="replace").strip()
+    if not tok:
+        return None
+    env = dict(os.environ)
+    env["GH_TOKEN"] = tok
+    return env
 
 
 def build_github_issue_item(
@@ -77,13 +103,13 @@ def load_work_items(path: Path) -> List[dict]:
 def transmit(
     items: List[dict],
     repo: str = DEFAULT_REPO,
-    workflow: str = DEFAULT_WORKFLOW,
+    workflow: Optional[str] = None,
     ref: str = "main",
     engines: int = 4,
     delivery_seconds: int = 7200,
     route_back: bool = True,
     cooldown_minutes: int = 120,
-    max_runs_24h: int = 4,
+    max_runs_24h: int = 8,
     force: bool = False,
     dry_run: bool = False,
     workflows_dir: Optional[Path] = None,
@@ -92,6 +118,7 @@ def transmit(
     if not items:
         return {"dispatched": False, "reason": "NO_ITEMS"}
 
+    resolved_workflow = _workflow_for_repo(repo, workflow)
     wf_dir = workflows_dir or (Path(__file__).resolve().parents[1] / ".github" / "workflows")
     violations = actions_guard.check_workflow_files(wf_dir)
     if violations:
@@ -107,9 +134,19 @@ def transmit(
                 "payload_chars": len(payload_b64)}
 
     engine_count = max(1, min(4, int(engines), len(selected)))
+    gh_env = _gh_env_for_repo(repo)
 
     if not dry_run:
-        runs = actions_guard.fetch_recent_runs(repo)
+        prev_gh_token = os.environ.get("GH_TOKEN")
+        try:
+            if gh_env and gh_env.get("GH_TOKEN"):
+                os.environ["GH_TOKEN"] = gh_env["GH_TOKEN"]
+            runs = actions_guard.fetch_recent_runs(repo)
+        finally:
+            if prev_gh_token is None:
+                os.environ.pop("GH_TOKEN", None)
+            else:
+                os.environ["GH_TOKEN"] = prev_gh_token
         verdict = actions_guard.evaluate_guard(
             runs, wf_dir, cooldown_minutes=cooldown_minutes,
             max_runs_24h=max_runs_24h, force=force,
@@ -118,7 +155,7 @@ def transmit(
             return {"dispatched": False, "reason": verdict.get("reason"), "guard": verdict}
 
     cmd = [
-        "gh", "workflow", "run", workflow,
+        "gh", "workflow", "run", resolved_workflow,
         "-R", repo, "--ref", ref,
         "-f", f"work_items_b64={payload_b64}",
         "-f", f"engines={engine_count}",
@@ -137,10 +174,10 @@ def transmit(
             "engines": engine_count,
             "payload_chars": len(payload_b64),
             "repo": repo,
-            "workflow": workflow,
+            "workflow": resolved_workflow,
         }
 
-    done = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    done = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, env=gh_env)
     if done.returncode != 0:
         return {
             "dispatched": False,
@@ -151,7 +188,7 @@ def transmit(
     return {
         "dispatched": True,
         "repo": repo,
-        "workflow": workflow,
+        "workflow": resolved_workflow,
         "items": len(selected),
         "dropped_for_size": len(items) - len(selected),
         "engines": engine_count,
@@ -173,7 +210,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--delivery-seconds", type=int, default=7200)
     parser.add_argument("--no-route-back", action="store_true")
     parser.add_argument("--cooldown-minutes", type=int, default=120)
-    parser.add_argument("--max-runs-24h", type=int, default=4)
+    parser.add_argument("--max-runs-24h", type=int, default=8)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)

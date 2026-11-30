@@ -212,10 +212,31 @@ def _argv(command):
     return list(command)
 
 
+_LEADING_CD_RE = re.compile(r"^\s*cd\s+(['\"]?)([^'\"\s;&|]+)\1\s*(?:&&|;)")
+
+
+def _proof_env():
+    """Include user-local toolchain bins (e.g. ~/.foundry/bin) for host proof verification."""
+    env = dict(os.environ)
+    home = Path.home()
+    extra = [
+        str(home / ".foundry" / "bin"),
+        str(home / ".cargo" / "bin"),
+        str(home / ".local" / "bin"),
+        "/root/.foundry/bin",
+    ]
+    current = env.get("PATH", "")
+    existing = current.split(os.pathsep) if current else []
+    present = [p for p in extra if p and os.path.isdir(p) and p not in existing]
+    if present:
+        env["PATH"] = os.pathsep.join(present + existing)
+    return env
+
+
 def _run(argv, workdir, timeout):
     started = time.monotonic()
     try:
-        result = subprocess.run(argv, cwd=workdir, capture_output=True, timeout=timeout)
+        result = subprocess.run(argv, cwd=workdir, env=_proof_env(), capture_output=True, timeout=timeout)
         code, stdout, stderr = result.returncode, result.stdout, result.stderr
     except subprocess.TimeoutExpired as error:
         code = "TIMEOUT"
@@ -265,6 +286,15 @@ def _proof_cwd(argv, workspace_root, target_dir):
         return target_dir
     ws_path = Path(workspace_root)
     tgt_path = Path(target_dir)
+    if len(argv) >= 3 and os.path.basename(argv[0]) in ("sh", "bash") and argv[1] in ("-c", "-lc"):
+        m = _LEADING_CD_RE.match(argv[2])
+        if m:
+            try:
+                cd_target = (ws_path / m.group(2)).resolve()
+                if cd_target == tgt_path.resolve() and not (tgt_path / m.group(2)).exists():
+                    return workspace_root
+            except OSError:
+                pass
     for part in argv[1:]:
         if not part or part.startswith("-") or os.path.isabs(part):
             continue

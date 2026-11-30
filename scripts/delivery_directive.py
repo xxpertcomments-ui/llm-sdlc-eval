@@ -92,8 +92,9 @@ literal diagnostic for the reported defect. Use a standalone reproduction driver
 outside the upstream checkout, available in both runs. Use {{workspace}} for the
 retained workspace and {{workdir}} for whichever tree the host is testing. Host
 verification expands {{workspace}} and {{workdir}} in proof.commands and runs
-proof.commands in {{workdir}} (your work.directory checkout when present, else
-{{workspace}}), so retain installed dependencies in work.directory and never rely
+proof.commands directly inside {{workdir}} (your work.directory checkout when present, else
+{{workspace}}): NEVER wrap proof.commands in `sh -c "cd upstream && ..."` (pass the direct
+argv command such as `["npm", "run", "ci-check"]` or `["forge", "test", ...]`), retain installed dependencies in work.directory, and never rely
 on external `/tmp/...` paths for proof.commands. The same driver must expose the
 actual requested defect on the untouched base and pass after the change. Missing
 tools, a missing test file and unrelated failures are not the defect. A command
