@@ -219,11 +219,15 @@ def _proof_env():
     """Include user-local toolchain bins (e.g. ~/.foundry/bin) for host proof verification."""
     env = dict(os.environ)
     home = Path.home()
+    xdg_cfg = env.get("XDG_CONFIG_HOME", "").strip()
     extra = [
         str(home / ".foundry" / "bin"),
+        str(home / ".config" / ".foundry" / "bin"),
+        str(Path(xdg_cfg) / ".foundry" / "bin") if xdg_cfg else "",
         str(home / ".cargo" / "bin"),
         str(home / ".local" / "bin"),
         "/root/.foundry/bin",
+        "/home/runner/.config/.foundry/bin",
     ]
     current = env.get("PATH", "")
     existing = current.split(os.pathsep) if current else []
