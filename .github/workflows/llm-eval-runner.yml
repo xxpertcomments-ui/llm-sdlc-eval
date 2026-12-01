@@ -157,9 +157,13 @@ jobs:
           npm install --global --no-audit --no-fund cline@3.0.74
           gh auth setup-git || true
           curl -fsSL https://foundry.paradigm.xyz | bash || true
-          if [ -x "$HOME/.foundry/bin/foundryup" ]; then "$HOME/.foundry/bin/foundryup" || true; fi
-          echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
-          if [ -x "$HOME/.foundry/bin/forge" ]; then "$HOME/.foundry/bin/forge" --version; fi
+          for d in "$HOME/.foundry/bin" "$HOME/.config/.foundry/bin"; do
+            if [ -x "$d/foundryup" ]; then "$d/foundryup" || true; fi
+            echo "$d" >> "$GITHUB_PATH"
+          done
+          for d in "$HOME/.foundry/bin" "$HOME/.config/.foundry/bin"; do
+            if [ -x "$d/forge" ]; then "$d/forge" --version; fi
+          done
       - name: Materialize task manifest
         env:
           WORK_ITEMS_B64: ${{ inputs.work_items_b64 }}
